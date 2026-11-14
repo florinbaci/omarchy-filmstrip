@@ -227,3 +227,17 @@ test("compactFollows moves a screen's view along with its shown workspace", () =
   moves = W.compactMoves(groups)
   assert.deepEqual(W.compactFollows(groups, moves), [])
 })
+
+test("skips toplevels Hyprland no longer has, even with a workspace attached", () => {
+  const ghost = toplevel("dead", "org.omarchy.screensaver-old", 3, 0, [0, 0])
+  const live = W.liveAddresses([{ address: "0xAlive" }])
+  const rows = W.collectWindows([ghost, toplevel("alive", "normal", 3, 0, [0, 0])], MONITORS, live)
+  assert.deepEqual(rows.map(r => r.address), ["alive"])
+  // Without a live list yet, nothing is dropped.
+  assert.equal(W.collectWindows([ghost], MONITORS, null).length, 1)
+})
+
+test("never lists the Omarchy screensaver", () => {
+  const rows = W.collectWindows([toplevel("s", "org.omarchy.screensaver", 3, 0, [0, 0])], MONITORS)
+  assert.deepEqual(rows, [])
+})

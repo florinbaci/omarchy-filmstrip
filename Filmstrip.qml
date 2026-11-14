@@ -39,6 +39,9 @@ Item {
   // Set by a move, swap or closed window: once it has landed, close the gaps
   // it left.
   property bool compactPending: false
+  // Addresses Hyprland really has (from `hyprctl clients -j`), null until the
+  // first answer. Quickshell sometimes keeps toplevels of closed windows.
+  property var liveAddresses: null
 
   property color background: Color.menu.background
   property color foreground: Color.menu.text
@@ -67,6 +70,7 @@ Item {
     root.targetScreen = root.focusedScreen()
     root.filterText = root.payloadFilter(payloadJson)
     rulesQuery.running = true
+    clientsQuery.refresh()
     if (Hyprland.refreshToplevels) Hyprland.refreshToplevels()
     if (root.appLibrary && root.appLibrary.refreshIcons) root.appLibrary.refreshIcons()
     root.rebuild(true)
@@ -177,7 +181,7 @@ Item {
     if (!resetSelection && root.selectedIndex >= 0 && root.selectedIndex < windowModel.count)
       keep = String(windowModel.get(root.selectedIndex).address || "")
 
-    var all = Windows.collectWindows(Hyprland.toplevels, root.monitorList())
+    var all = Windows.collectWindows(Hyprland.toplevels, root.monitorList(), root.liveAddresses)
     var shown = []
     for (var i = 0; i < all.length; i++) {
       var row = root.decorate(all[i])
@@ -378,7 +382,7 @@ Item {
   function compactWorkspaces() {
     root.compactPending = false
     if (root.dragging) return
-    var groups = root.stripGroups(Windows.collectWindows(Hyprland.toplevels, root.monitorList()))
+    var groups = root.stripGroups(Windows.collectWindows(Hyprland.toplevels, root.monitorList(), root.liveAddresses))
     var moves = Windows.compactMoves(groups)
     if (moves.length === 0) return
     var parts = []
@@ -462,6 +466,7 @@ Item {
     onTriggered: {
       if (Hyprland.refreshToplevels) Hyprland.refreshToplevels()
       if (Hyprland.refreshWorkspaces) Hyprland.refreshWorkspaces()
+      clientsQuery.refresh()
       settleTimer.restart()
     }
   }
@@ -477,6 +482,33 @@ Item {
           root.workspaceRules = JSON.parse(text) || []
         } catch (e) {
           root.workspaceRules = []
+        }
+        if (root.opened) root.rebuild(false)
+      }
+    }
+  }
+
+  // The windows Hyprland really has, to drop toplevels Quickshell kept after
+  // their window closed.
+  Process {
+    id: clientsQuery
+    property bool again: false
+    command: ["hyprctl", "clients", "-j"]
+    function refresh() {
+      if (running) again = true
+      else running = true
+    }
+    onExited: {
+      if (!again) return
+      again = false
+      running = true
+    }
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          root.liveAddresses = Windows.liveAddresses(JSON.parse(text))
+        } catch (e) {
+          return
         }
         if (root.opened) root.rebuild(false)
       }
@@ -509,6 +541,7 @@ Item {
   Connections {
     target: Hyprland
     function onRawEvent(event) {
+      if (event.name === "openwindow") clientsQuery.refresh()
       if (event.name !== "closewindow") return
       root.compactPending = true
       moveRefresh.restart()
@@ -516,7 +549,10 @@ Item {
   }
 
   // The gap closing needs the workspace rules even before the first open.
-  Component.onCompleted: rulesQuery.running = true
+  Component.onCompleted: {
+    rulesQuery.running = true
+    clientsQuery.refresh()
+  }
 
   // Closed windows disappear from the grid while it is open.
   Connections {

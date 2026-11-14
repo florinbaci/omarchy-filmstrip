@@ -3,7 +3,25 @@
 
 var SKIP_CLASSES = {
   "xwaylandvideobridge": true,
-  "xdg-desktop-portal-gtk": true
+  "xdg-desktop-portal-gtk": true,
+  // Omarchy's screensaver runs on its own special workspaces and closes
+  // itself; it is never something to switch to.
+  "org.omarchy.screensaver": true
+}
+
+// Hyprland prints addresses as "0x5634…", Quickshell sometimes without "0x".
+function addressKey(address) {
+  var a = String(address || "").trim().toLowerCase()
+  return a.indexOf("0x") === 0 ? a.slice(2) : a
+}
+
+// { addressKey: true } for every window in `hyprctl clients -j` output.
+function liveAddresses(clients) {
+  var out = {}
+  for (var i = 0; i < (clients || []).length; i++) {
+    if (clients[i] && clients[i].address) out[addressKey(clients[i].address)] = true
+  }
+  return out
 }
 
 function ipcOf(toplevel) {
@@ -64,13 +82,18 @@ function monitorOf(toplevel, monitors) {
 }
 
 // monitors: [{ id, name, x }] so windows sort left to right by screen.
-function collectWindows(toplevels, monitors) {
+// live: optional liveAddresses() map; toplevels Hyprland no longer knows about
+// are dropped.
+function collectWindows(toplevels, monitors, live) {
   var out = []
   // Accepts a plain array or Quickshell's ObjectModel (which exposes .values).
   var values = Array.isArray(toplevels) ? toplevels : ((toplevels && toplevels.values) || [])
   for (var i = 0; i < values.length; i++) {
     var t = values[i]
     if (!t) continue
+    // Quickshell can keep a toplevel after its window has closed, sometimes
+    // with its old workspace still attached (seen with the screensaver).
+    if (live && !live[addressKey(t.address || ipcOf(t).address)]) continue
     var ipc = ipcOf(t)
     if (ipc.mapped === false) continue
     var ws = workspaceOf(t)
@@ -346,6 +369,8 @@ function moveIndex(index, direction, columns, count) {
 
 if (typeof module !== "undefined") {
   module.exports = {
+    addressKey: addressKey,
+    liveAddresses: liveAddresses,
     collectWindows: collectWindows,
     compareWindows: compareWindows,
     initialIndex: initialIndex,
