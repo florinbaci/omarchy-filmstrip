@@ -39,6 +39,9 @@ Item {
   // Set by a move, swap or closed window: once it has landed, close the gaps
   // it left.
   property bool compactPending: false
+  // Pack once the next `hyprctl clients` / workspace rules answer arrives.
+  property bool compactOnClients: false
+  property bool compactOnRules: false
   // Addresses Hyprland really has (from `hyprctl clients -j`), null until the
   // first answer. Quickshell sometimes keeps toplevels of closed windows.
   property var liveAddresses: null
@@ -484,6 +487,11 @@ Item {
           root.workspaceRules = []
         }
         if (root.opened) root.rebuild(false)
+        if (root.compactOnRules) {
+          root.compactOnRules = false
+          root.compactPending = true
+          moveRefresh.restart()
+        }
       }
     }
   }
@@ -511,6 +519,11 @@ Item {
           return
         }
         if (root.opened) root.rebuild(false)
+        if (root.compactOnClients) {
+          root.compactOnClients = false
+          root.compactPending = true
+          moveRefresh.restart()
+        }
       }
     }
   }
@@ -536,20 +549,28 @@ Item {
     }
   }
 
-  // A closed window can leave an empty workspace between used ones; close
-  // that gap whether or not Filmstrip is open.
+  // A closed window can leave an empty workspace between used ones, and a
+  // window opened or moved (keybind) onto a high workspace leaves the low
+  // ones empty; close those gaps whether or not Filmstrip is open.
   Connections {
     target: Hyprland
     function onRawEvent(event) {
-      if (event.name === "openwindow") clientsQuery.refresh()
-      if (event.name !== "closewindow") return
+      if (event.name === "openwindow") {
+        // The new window only counts once `hyprctl clients` lists it.
+        root.compactOnClients = true
+        clientsQuery.refresh()
+        return
+      }
+      if (event.name !== "closewindow" && event.name !== "movewindowv2") return
       root.compactPending = true
       moveRefresh.restart()
     }
   }
 
-  // The gap closing needs the workspace rules even before the first open.
+  // The gap closing needs the workspace rules even before the first open,
+  // and packs whatever is already spread out when the shell starts.
   Component.onCompleted: {
+    root.compactOnRules = true
     rulesQuery.running = true
     clientsQuery.refresh()
   }
