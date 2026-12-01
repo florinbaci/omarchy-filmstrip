@@ -45,6 +45,19 @@ Item {
   // Addresses Hyprland really has (from `hyprctl clients -j`), null until the
   // first answer. Quickshell sometimes keeps toplevels of closed windows.
   property var liveAddresses: null
+  // Every newly opened (tiled) window starts on an empty workspace of its
+  // own screen and the screen follows it. Drag it onto another workspace to
+  // put it back together with other windows.
+  property bool newWindowsOwnWorkspace: true
+  // Windows from `openwindow` events not yet placed: [{ address, at }].
+  property var newWindows: []
+  // Windows placed by newWindowsOwnWorkspace: addressKey -> { from, to }.
+  // Closing one while looking at it goes back to the workspace it came from.
+  property var placedFrom: ({})
+  // Workspace to show once the gaps a closed window left are closed.
+  property int returnTo: 0
+  // Shift held while dragging a workspace tile: merge instead of swap.
+  property bool mergeDrag: false
 
   property color background: Color.menu.background
   property color foreground: Color.menu.text
@@ -379,6 +392,22 @@ Item {
     moveRefresh.restart()
   }
 
+  // Move every window of one workspace onto another (Shift-drag a tile).
+  function mergeWorkspaces(fromAddresses, toSlot) {
+    if (!(toSlot.id > 0) || (fromAddresses || []).length === 0) return
+    var parts = []
+    for (var i = 0; i < fromAddresses.length; i++) {
+      var a = root.normalizeAddress(fromAddresses[i])
+      if (a) parts.push('hl.dispatch(hl.dsp.window.move({ workspace = "' + toSlot.id + '", follow = false, window = "address:' + a + '" }))')
+    }
+    if (toSlot.extra)
+      parts.push('hl.dispatch(hl.dsp.workspace.move({ workspace = "' + toSlot.id + '", monitor = "' + toSlot.monitor + '" }))')
+    root.userMoved = true
+    Quickshell.execDetached(["hyprctl", "eval", parts.join("; ")])
+    root.compactPending = true
+    moveRefresh.restart()
+  }
+
   // Close gaps in each screen's workspaces left by a move, swap or closed
   // window: windows on later workspaces shift down, so the empty ones end up
   // last. Runs while Filmstrip is hidden too, from fresh window data.
@@ -387,7 +416,16 @@ Item {
     if (root.dragging) return
     var groups = root.stripGroups(Windows.collectWindows(Hyprland.toplevels, root.monitorList(), root.liveAddresses))
     var moves = Windows.compactMoves(groups)
-    if (moves.length === 0) return
+    var back = root.returnTo
+    root.returnTo = 0
+    if (back > 0) {
+      // The workspace it came from may itself shift down when gaps close.
+      for (var b = 0; b < moves.length; b++) if (moves[b].from === back) { back = moves[b].workspaceId; break }
+    }
+    if (moves.length === 0) {
+      if (back > 0) Quickshell.execDetached(["hyprctl", "eval", 'hl.dispatch(hl.dsp.focus({ workspace = "' + back + '" }))'])
+      return
+    }
     var parts = []
     for (var i = 0; i < moves.length; i++) {
       var a = root.normalizeAddress(moves[i].address)
@@ -404,8 +442,52 @@ Item {
     }
     if (!focusedTarget && follows.length > 0 && Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace)
       focusedTarget = Hyprland.focusedMonitor.activeWorkspace.id
+    if (back > 0) focusedTarget = back
     if (focusedTarget > 0) parts.push('hl.dispatch(hl.dsp.focus({ workspace = "' + focusedTarget + '" }))')
     Quickshell.execDetached(["hyprctl", "eval", parts.join("; ")])
+    moveRefresh.restart()
+  }
+
+  // Send just-opened windows that landed on a busy workspace to an empty one
+  // (see newWindowsOwnWorkspace), following each so it shows up on screen.
+  function placeNewWindows(clients) {
+    if (root.newWindows.length === 0) return
+    var now = Date.now()
+    var addresses = []
+    for (var i = 0; i < root.newWindows.length; i++) {
+      if (now - root.newWindows[i].at < 3000) addresses.push(root.newWindows[i].address)
+    }
+    var names = {}
+    var monValues = Hyprland.monitors ? (Hyprland.monitors.values || []) : []
+    for (var m = 0; m < monValues.length; m++) names[monValues[m].id] = String(monValues[m].name || "")
+    var result = Windows.newWindowPlacements(addresses, clients,
+      root.stripGroups(Windows.collectWindows(Hyprland.toplevels, root.monitorList(), root.liveAddresses)), names)
+    var keep = []
+    for (var w = 0; w < root.newWindows.length; w++) {
+      if (result.waiting.indexOf(root.newWindows[w].address) !== -1) keep.push(root.newWindows[w])
+    }
+    root.newWindows = keep
+    if (keep.length > 0) moveRefresh.restart()
+    if (result.moves.length === 0) return
+    var parts = []
+    var origins = {}
+    for (var c = 0; c < clients.length; c++) {
+      if (clients[c] && clients[c].workspace) origins[Windows.addressKey(clients[c].address)] = clients[c].workspace.id
+    }
+    var placed = Object.assign({}, root.placedFrom)
+    for (var k = 0; k < result.moves.length; k++) {
+      var mv = result.moves[k]
+      var a = root.normalizeAddress(mv.address)
+      if (!a) continue
+      placed[Windows.addressKey(mv.address)] = { from: origins[Windows.addressKey(mv.address)] || 0, to: mv.workspaceId }
+      parts.push('hl.dispatch(hl.dsp.window.move({ workspace = "' + mv.workspaceId + '", follow = true, window = "address:' + a + '" }))')
+      if (mv.extra && mv.monitor)
+        parts.push('hl.dispatch(hl.dsp.workspace.move({ workspace = "' + mv.workspaceId + '", monitor = "' + mv.monitor + '" }))')
+    }
+    root.placedFrom = placed
+    if (parts.length === 0) return
+    Quickshell.execDetached(["hyprctl", "eval", parts.join("; ")])
+    root.compactPending = true
     moveRefresh.restart()
   }
 
@@ -514,10 +596,12 @@ Item {
     stdout: StdioCollector {
       onStreamFinished: {
         try {
-          root.liveAddresses = Windows.liveAddresses(JSON.parse(text))
+          var clients = JSON.parse(text)
+          root.liveAddresses = Windows.liveAddresses(clients)
         } catch (e) {
           return
         }
+        root.placeNewWindows(clients)
         if (root.opened) root.rebuild(false)
         if (root.compactOnClients) {
           root.compactOnClients = false
@@ -556,12 +640,31 @@ Item {
     target: Hyprland
     function onRawEvent(event) {
       if (event.name === "openwindow") {
+        if (root.newWindowsOwnWorkspace) {
+          var added = root.newWindows.slice()
+          added.push({ address: String(event.data || "").split(",")[0], at: Date.now() })
+          root.newWindows = added
+        }
         // The new window only counts once `hyprctl clients` lists it.
         root.compactOnClients = true
         clientsQuery.refresh()
         return
       }
       if (event.name !== "closewindow" && event.name !== "movewindowv2") return
+      var key = Windows.addressKey(String(event.data || "").split(",")[0])
+      var origin = root.placedFrom[key]
+      // Filmstrip's own move reports the workspace it placed the window on.
+      var movedTo = Number(String(event.data || "").split(",")[1])
+      if (origin && !(event.name === "movewindowv2" && movedTo === origin.to)) {
+        var placed = Object.assign({}, root.placedFrom)
+        delete placed[key]
+        root.placedFrom = placed
+        var shown = Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace
+          ? Hyprland.focusedMonitor.activeWorkspace.id : 0
+        // Only a closed window, only when it was on screen; a window dragged
+        // elsewhere has found its place.
+        if (event.name === "closewindow" && origin.from > 0 && shown === origin.to) root.returnTo = origin.from
+      }
       root.compactPending = true
       moveRefresh.restart()
     }
@@ -1088,7 +1191,9 @@ Item {
                   onDropped: function(dropEvent) {
                     dropEvent.accept()
                     if (dragProxy.fromWorkspace === slot.modelData.id) return
-                    if (root.dragWorkspace > 0)
+                    if (root.dragWorkspace > 0 && root.mergeDrag)
+                      root.mergeWorkspaces(dragProxy.fromAddresses, slot.modelData)
+                    else if (root.dragWorkspace > 0)
                       root.swapWorkspaces(dragProxy.fromWorkspace, dragProxy.fromAddresses, slot.modelData)
                     else
                       root.moveToWorkspace(dragProxy.address, slot.modelData.id,
@@ -1097,7 +1202,8 @@ Item {
                 }
 
                 // Click to switch to the workspace; drag onto another tile to
-                // swap their windows. Empty tiles can only be dropped on.
+                // swap their windows, or Shift-drag to merge them. Empty tiles
+                // can only be dropped on.
                 MouseArea {
                   id: slotMouse
                   anchors.fill: parent
@@ -1108,17 +1214,21 @@ Item {
 
                   onPressed: function(mouse) {
                     wasDragged = false
+                    root.mergeDrag = (mouse.modifiers & Qt.ShiftModifier) !== 0
                     root.prepareWorkspaceDrag(slot.mapToItem(overlay, mouse.x, mouse.y), slot.modelData)
                   }
-                  onPositionChanged: {
+                  onPositionChanged: function(mouse) {
+                    root.mergeDrag = (mouse.modifiers & Qt.ShiftModifier) !== 0
                     if (drag.active && !wasDragged) {
                       wasDragged = true
                       root.dragWorkspace = slot.modelData.id
                     }
                   }
-                  onReleased: {
+                  onReleased: function(mouse) {
+                    root.mergeDrag = (mouse.modifiers & Qt.ShiftModifier) !== 0
                     if (wasDragged) dragProxy.Drag.drop()
                     root.dragWorkspace = 0
+                    root.mergeDrag = false
                   }
                   onClicked: if (!wasDragged) root.switchToWorkspace(slot.modelData.id)
                 }
@@ -1167,7 +1277,7 @@ Item {
 
         Text {
           anchors.verticalCenter: parent.verticalCenter
-          text: dragProxy.appName
+          text: root.dragWorkspace > 0 && root.mergeDrag ? "Merge " + dragProxy.appName : dragProxy.appName
           color: root.foreground
           font.family: root.fontFamily
           font.pixelSize: Style.font.body
@@ -1181,7 +1291,7 @@ Item {
       anchors.bottom: parent.bottom
       anchors.bottomMargin: Style.space(24)
       anchors.horizontalCenter: parent.horizontalCenter
-      text: "←→ move  ·  Enter switch  ·  drag a card or icon onto a workspace (Alt+1–9) to move it  ·  drag a workspace onto another to swap  ·  Del close  ·  type to search  ·  Esc"
+      text: "←→ move  ·  Enter switch  ·  drag a card or icon onto a workspace (Alt+1–9) to move it  ·  drag a workspace onto another to swap (Shift: merge)  ·  Del close  ·  type to search  ·  Esc"
       color: root.muted
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption

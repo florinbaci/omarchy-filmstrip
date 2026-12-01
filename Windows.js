@@ -350,6 +350,60 @@ function compactFollows(groups, moves) {
   return out
 }
 
+// Where newly opened windows should go so each starts on a workspace of its
+// own. newAddresses: addresses from `openwindow` events; clients: `hyprctl
+// clients -j`; groups: workspaceStrip's output; monitorNames: { id: name }.
+// Floating windows (dialogs, pickers), special workspaces and windows that
+// opened on an empty workspace stay put. The target is the lowest empty
+// workspace of the window's own screen, or a new one (extra: true).
+// Returns { moves: [{ address, workspaceId, monitor, extra }], waiting: [...] }
+// where waiting lists addresses `hyprctl clients` doesn't show yet.
+function newWindowPlacements(newAddresses, clients, groups, monitorNames) {
+  var moves = []
+  var waiting = []
+  var occupied = {}
+  var known = {}
+  var byAddress = {}
+  for (var i = 0; i < (clients || []).length; i++) {
+    var c = clients[i]
+    if (!c || !c.address) continue
+    byAddress[addressKey(c.address)] = c
+    if (c.workspace && c.workspace.id > 0) occupied[c.workspace.id] = (occupied[c.workspace.id] || 0) + 1
+  }
+  for (var g = 0; g < (groups || []).length; g++) {
+    for (var s = 0; s < groups[g].slots.length; s++) known[groups[g].slots[s].id] = true
+  }
+  for (var n = 0; n < (newAddresses || []).length; n++) {
+    var key = addressKey(newAddresses[n])
+    var w = byAddress[key]
+    if (!w) { waiting.push(newAddresses[n]); continue }
+    if (w.mapped === false || w.hidden === true || w.floating === true) continue
+    if (SKIP_CLASSES[String(w["class"] || "").toLowerCase()]) continue
+    var wsId = w.workspace ? Number(w.workspace.id) : 0
+    if (!(wsId > 0) || (occupied[wsId] || 0) < 2) continue
+    var monitor = monitorNames ? String(monitorNames[w.monitor] || "") : ""
+    var target = 0
+    var extra = false
+    for (var k = 0; k < (groups || []).length && !target; k++) {
+      if (groups[k].monitor !== monitor) continue
+      var ids = []
+      for (var t = 0; t < groups[k].slots.length; t++) if (!groups[k].slots[t].extra) ids.push(groups[k].slots[t].id)
+      ids.sort(function(a, b) { return a - b })
+      for (var q = 0; q < ids.length; q++) if (!occupied[ids[q]]) { target = ids[q]; break }
+    }
+    if (!target) {
+      target = 1
+      while (known[target] || occupied[target]) target++
+      known[target] = true
+      extra = true
+    }
+    occupied[wsId]--
+    occupied[target] = 1
+    moves.push({ address: String(w.address), workspaceId: target, monitor: monitor, extra: extra })
+  }
+  return { moves: moves, waiting: waiting }
+}
+
 // Arrow-key movement in a grid of `count` items laid out in `columns`.
 // Left/right wrap across rows; up/down keep the column and clamp to the
 // last item in a short final row.
@@ -382,6 +436,7 @@ if (typeof module !== "undefined") {
     swapWorkspacesLua: swapWorkspacesLua,
     compactMoves: compactMoves,
     compactFollows: compactFollows,
+    newWindowPlacements: newWindowPlacements,
     isScratchpad: isScratchpad,
     aspectOf: aspectOf
   }

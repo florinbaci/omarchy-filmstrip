@@ -24,7 +24,8 @@ onto a workspace to move it there without leaving where you are.
   extra empty slot (marked `+`). Dropping a window there creates the workspace
   on that screen.
 - **Rearrange from the strip itself.** Drag a workspace tile onto another to
-  swap their windows (across screens too). Drag a single app icon from one
+  swap their windows (across screens too), or hold Shift while dragging to
+  merge them onto one workspace. Drag a single app icon from one
   tile to another to move just that window. Click an icon to switch to that
   window, middle-click to close it.
 - **No gaps.** When a window closes (even with Filmstrip hidden) or after a
@@ -32,6 +33,11 @@ onto a workspace to move it there without leaving where you are.
   between used ones, the windows after it shift down to fill it, so the empty
   workspaces end up last. If you were looking at a workspace that shifted, the
   screen follows it. Windows never change screen.
+- **One app per workspace.** Every newly opened window starts on an empty
+  workspace of its own screen, and the screen follows it. Dialogs and other
+  floating windows stay with their app. Close the app while looking at it and
+  you're back on the workspace you opened it from. Drag it onto another
+  workspace whenever you want windows together.
 - **Search as you type** by app, title or workspace (`ws3`). Every word has to match.
 - Follows the active Omarchy theme and fonts.
 
@@ -101,6 +107,7 @@ hl.bind("SUPER + SUPER_R", filmstrip_on_tap, { release = true, ignore_mods = tru
 | Enter, or click | Switch to the window (changes workspace if needed) |
 | Drag a card (or an app icon in the strip) onto a workspace, or Alt+1..9 | Move the window there without following it |
 | Drag a workspace onto another in the strip | Swap the two workspaces' windows |
+| Shift-drag a workspace onto another in the strip | Merge its windows into the other workspace |
 | Click an app icon in the strip | Switch to that window |
 | Click a workspace in the strip | Switch to that workspace |
 | Delete, Ctrl+W, or middle-click | Close the window |

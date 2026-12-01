@@ -241,3 +241,39 @@ test("never lists the Omarchy screensaver", () => {
   const rows = W.collectWindows([toplevel("s", "org.omarchy.screensaver", 3, 0, [0, 0])], MONITORS)
   assert.deepEqual(rows, [])
 })
+
+const GROUPS = [
+  { monitor: "HDMI-A-1", slots: [
+    { id: 1, windows: [], extra: false }, { id: 2, windows: [], extra: false }, { id: 3, windows: [], extra: false }] },
+  { monitor: "DP-2", slots: [{ id: 6, windows: [], extra: false }, { id: 7, windows: [], extra: false }] }
+]
+const NAMES = { 0: "HDMI-A-1", 1: "DP-2" }
+function client(address, ws, mon, extra) {
+  return Object.assign({ address: address, class: "app", workspace: { id: ws, name: String(ws) },
+    monitor: mon, mapped: true, hidden: false, floating: false }, extra || {})
+}
+
+test("a new window on a busy workspace goes to the lowest empty one on its screen", () => {
+  const r = W.newWindowPlacements(["0xnew"],
+    [client("0xa", 1, 0), client("0xb", 2, 0), client("0xnew", 1, 0)], GROUPS, NAMES)
+  assert.deepEqual(r.moves, [{ address: "0xnew", workspaceId: 3, monitor: "HDMI-A-1", extra: false }])
+})
+
+test("a new window alone on its workspace, floating or special stays put", () => {
+  const r = W.newWindowPlacements(["0xalone", "0xdialog", "0xscratch"], [
+    client("0xa", 1, 0), client("0xalone", 2, 0),
+    client("0xdialog", 1, 0, { floating: true }),
+    client("0xscratch", -98, 0)], GROUPS, NAMES)
+  assert.deepEqual(r.moves, [])
+})
+
+test("a full screen gets a new workspace, and two new windows don't share one", () => {
+  const r = W.newWindowPlacements(["0xn1", "0xn2"], [
+    client("0xa", 6, 1), client("0xb", 7, 1), client("0xn1", 6, 1), client("0xn2", 6, 1)], GROUPS, NAMES)
+  assert.deepEqual(r.moves.map(m => [m.workspaceId, m.extra]), [[4, true], [5, true]])
+})
+
+test("windows hyprctl doesn't list yet are reported as waiting", () => {
+  const r = W.newWindowPlacements(["0xlater"], [client("0xa", 1, 0)], GROUPS, NAMES)
+  assert.deepEqual(r.waiting, ["0xlater"])
+})
