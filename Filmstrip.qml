@@ -119,6 +119,9 @@ Item {
     else root.open("{}")
   }
 
+  // Close the gaps that were left alone while Filmstrip was open.
+  onOpenedChanged: if (!root.opened && root.compactPending) moveRefresh.restart()
+
   // ---- data -------------------------------------------------------------
 
   function focusedScreen() {
@@ -411,9 +414,17 @@ Item {
   // Close gaps in each screen's workspaces left by a move, swap or closed
   // window: windows on later workspaces shift down, so the empty ones end up
   // last. Runs while Filmstrip is hidden too, from fresh window data.
+  // While Filmstrip is open the numbers stay put, so several windows can be
+  // dropped on the same tile; the gaps close once it is hidden.
   function compactWorkspaces() {
+    if (root.opened || root.dragging) {
+      if (root.returnTo > 0) {
+        Quickshell.execDetached(["hyprctl", "eval", 'hl.dispatch(hl.dsp.focus({ workspace = "' + root.returnTo + '" }))'])
+        root.returnTo = 0
+      }
+      return
+    }
     root.compactPending = false
-    if (root.dragging) return
     var groups = root.stripGroups(Windows.collectWindows(Hyprland.toplevels, root.monitorList(), root.liveAddresses))
     var moves = Windows.compactMoves(groups)
     var back = root.returnTo
@@ -856,6 +867,10 @@ Item {
 
         readonly property bool selected: index === root.selectedIndex
         readonly property bool dragged: root.dragAddress === address
+        // Another window is held over this card: dropping it puts both on
+        // this card's workspace.
+        readonly property bool joinTarget: cardDrop.containsDrag && root.dragAddress !== "" && !dragged
+          && workspaceId > 0 && dragProxy.fromWorkspace !== workspaceId
         // Centered when everything fits; otherwise starts at the edge padding and scrolls.
         readonly property real rowStart: root.layout.scrollable ? root.edgePad : (cardArea.width - root.layout.contentWidth) / 2
         // Narrow cards (many windows) show just the icon and app name.
@@ -876,8 +891,8 @@ Item {
           anchors.fill: parent
           radius: root.cardRadius
           color: Qt.rgba(root.background.r, root.background.g, root.background.b, card.selected ? 0.95 : 0.8)
-          border.width: card.selected ? Style.space(3) : 1
-          border.color: card.selected ? root.accent : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.16)
+          border.width: card.joinTarget ? Style.space(5) : (card.selected ? Style.space(3) : 1)
+          border.color: card.selected || card.joinTarget ? root.accent : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.16)
         }
 
         // Live preview, letterboxed to the window's own aspect ratio.
@@ -996,6 +1011,40 @@ Item {
           height: width
           radius: width / 2
           color: Color.urgent
+        }
+
+        // Drop another window here to put it on the same workspace.
+        DropArea {
+          id: cardDrop
+          anchors.fill: parent
+          keys: ["filmstrip-window"]
+          onDropped: function(dropEvent) {
+            if (!card.joinTarget) return
+            dropEvent.accept()
+            root.moveToWorkspace(dragProxy.address, card.workspaceId, "")
+          }
+        }
+
+        Rectangle {
+          visible: card.joinTarget
+          // Near the top, clear of the floating copy under the pointer.
+          anchors.horizontalCenter: previewBox.horizontalCenter
+          anchors.top: previewBox.top
+          anchors.topMargin: Style.space(12)
+          width: joinText.implicitWidth + Style.space(28)
+          height: joinText.implicitHeight + Style.space(16)
+          radius: height / 2
+          color: root.accent
+
+          Text {
+            id: joinText
+            anchors.centerIn: parent
+            text: "Put together"
+            color: root.background
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
         }
 
         MouseArea {
@@ -1291,7 +1340,7 @@ Item {
       anchors.bottom: parent.bottom
       anchors.bottomMargin: Style.space(24)
       anchors.horizontalCenter: parent.horizontalCenter
-      text: "←→ move  ·  Enter switch  ·  drag a card or icon onto a workspace (Alt+1–9) to move it  ·  drag a workspace onto another to swap (Shift: merge)  ·  Del close  ·  type to search  ·  Esc"
+      text: "←→ move  ·  Enter switch  ·  drag a window onto another to put them together, or onto a workspace (Alt+1–9)  ·  drag a workspace onto another to swap (Shift: merge)  ·  Del close  ·  type to search  ·  Esc"
       color: root.muted
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption

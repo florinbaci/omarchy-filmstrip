@@ -23,6 +23,8 @@ onto a workspace to move it there without leaving where you are.
   When every workspace of a screen already has an app, that screen gets one
   extra empty slot (marked `+`). Dropping a window there creates the workspace
   on that screen.
+- **Put windows together.** Drop a card onto another card and both share that
+  card's workspace. Repeat for a third or fourth window.
 - **Rearrange from the strip itself.** Drag a workspace tile onto another to
   swap their windows (across screens too), or hold Shift while dragging to
   merge them onto one workspace. Drag a single app icon from one
@@ -32,7 +34,9 @@ onto a workspace to move it there without leaving where you are.
   move or swap, each screen's workspaces are packed: if one is left empty
   between used ones, the windows after it shift down to fill it, so the empty
   workspaces end up last. If you were looking at a workspace that shifted, the
-  screen follows it. Windows never change screen.
+  screen follows it. Windows never change screen. While Filmstrip is open the
+  numbers stay put, so you can drop several windows on the same workspace; the
+  gaps close when you leave it.
 - **One app per workspace.** Every newly opened window starts on an empty
   workspace of its own screen, and the screen follows it. Dialogs and other
   floating windows stay with their app. Close the app while looking at it and
@@ -106,6 +110,7 @@ hl.bind("SUPER + SUPER_R", filmstrip_on_tap, { release = true, ignore_mods = tru
 | Left / Right, Tab / Shift+Tab, mouse wheel, Home / End | Move the selection |
 | Enter, or click | Switch to the window (changes workspace if needed) |
 | Drag a card (or an app icon in the strip) onto a workspace, or Alt+1..9 | Move the window there without following it |
+| Drag a card onto another card | Put both windows on that card's workspace |
 | Drag a workspace onto another in the strip | Swap the two workspaces' windows |
 | Shift-drag a workspace onto another in the strip | Merge its windows into the other workspace |
 | Click an app icon in the strip | Switch to that window |
